@@ -167,8 +167,8 @@ jobs:
           set -euo pipefail
           export ARDOUR_PREFIX="$(cygpath -m "$RUNNER_TEMP")/inst"
           export ARDOUR_OUT_DIR="$(cygpath -m "$RUNNER_TEMP")/out"
-          bash ci/.github/msys2/build.sh
-          zip="$(bash ci/.github/msys2/package.sh | tail -n 1)"
+          bash .github/msys2/build.sh
+          zip="$(bash .github/msys2/package.sh | tail -n 1)"
           echo "zip=$(cygpath -w "$zip")" >> "$GITHUB_OUTPUT"
 
       - name: Upload the zip as an artifact
