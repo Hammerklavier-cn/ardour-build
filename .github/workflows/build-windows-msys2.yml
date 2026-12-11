@@ -38,14 +38,6 @@ jobs:
         run: git config --global core.autocrlf false
         shell: bash
 
-      - name: Check out the build scripts
-        uses: actions/checkout@v7
-        with:
-          path: ci
-          sparse-checkout: |
-            .github/msys2
-          sparse-checkout-cone-mode: false
-
       # waf runs "git describe HEAD" to work out the version, so the history
       # and the tags have to be there.
       - name: Check out Ardour at the requested ref
@@ -53,6 +45,16 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
+
+      # This must come after the Ardour checkout: checking out Ardour into the
+      # workspace root runs "git clean", which would delete a nested checkout.
+      - name: Check out the build scripts
+        uses: actions/checkout@v7
+        with:
+          path: ci
+          sparse-checkout: |
+            .github/msys2
+          sparse-checkout-cone-mode: false
 
       - name: Set up MSYS2
         uses: msys2/setup-msys2@v2
@@ -163,12 +165,15 @@ jobs:
           TAG_INPUT: ${{ inputs.tag_name }}
 
       - name: Build
+        id: build
         run: |
           set -euo pipefail
+          # The scripts live in ci/, so tell build.sh where the Ardour tree is
+          export ARDOUR_SRC="$(cygpath -m "$GITHUB_WORKSPACE")"
           export ARDOUR_PREFIX="$(cygpath -m "$RUNNER_TEMP")/inst"
           export ARDOUR_OUT_DIR="$(cygpath -m "$RUNNER_TEMP")/out"
-          bash .github/msys2/build.sh
-          zip="$(bash .github/msys2/package.sh | tail -n 1)"
+          bash ci/.github/msys2/build.sh
+          zip="$(bash ci/.github/msys2/package.sh | tail -n 1)"
           echo "zip=$(cygpath -w "$zip")" >> "$GITHUB_OUTPUT"
 
       - name: Upload the zip as an artifact
