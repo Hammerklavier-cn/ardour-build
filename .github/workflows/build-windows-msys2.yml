@@ -200,10 +200,18 @@ jobs:
         run: |
           set -euo pipefail
           git tag "$NEW_TAG" "$SHA"
-          git push origin "refs/tags/$NEW_TAG"
+          # Push with the token in the URL. actions/checkout v6 and later keep
+          # the token in a separate file, included through an
+          # "includeIf.gitdir:D:/..." entry written by Git for Windows. MSYS2
+          # git sees the repository as "/d/...", does not match that entry,
+          # and "git push origin" would ask for a user name and hang.
+          remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push "$remote" "refs/tags/$NEW_TAG"
         env:
           NEW_TAG: ${{ steps.params.outputs.new_tag }}
           SHA: ${{ steps.params.outputs.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: '0'
 
       - name: Publish the release
         if: steps.params.outputs.is_tag == '1'
