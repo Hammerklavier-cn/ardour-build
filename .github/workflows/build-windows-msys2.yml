@@ -1,0 +1,203 @@
+name: Build Ardour for Windows (MSYS2 UCRT64)
+
+# Builds an unofficial, time-unlimited Ardour for Windows x64 with the MSYS2
+# UCRT64 toolchain. The build scripts live in .github/msys2/ on the branch this
+# workflow runs from; the Ardour sources come from the "ref" input.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: >-
+          Official tag (for example 9.11) or commit SHA to build.
+          A tag also creates a GitHub Release; a SHA only uploads an artifact.
+        required: true
+        type: string
+      tag_name:
+        description: >-
+          Name of the tag to create for a tag build.
+          Leave empty for <official tag>-build.<n>.
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+# Never run two builds at once: they could pick the same build number
+concurrency:
+  group: build-windows-msys2
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    steps:
+      - name: Keep line endings as they are in the repository
+        run: git config --global core.autocrlf false
+        shell: bash
+
+      - name: Check out the build scripts
+        uses: actions/checkout@v7
+        with:
+          path: ci
+          sparse-checkout: |
+            .github/msys2
+          sparse-checkout-cone-mode: false
+
+      # waf runs "git describe HEAD" to work out the version, so the history
+      # and the tags have to be there.
+      - name: Check out Ardour at the requested ref
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: Set up MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-make
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-glibmm
+            mingw-w64-ucrt-x86_64-cairomm
+            mingw-w64-ucrt-x86_64-pangomm
+            mingw-w64-ucrt-x86_64-libsndfile
+            mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-libarchive
+            mingw-w64-ucrt-x86_64-liblo
+            mingw-w64-ucrt-x86_64-taglib
+            mingw-w64-ucrt-x86_64-vamp-plugin-sdk
+            mingw-w64-ucrt-x86_64-rubberband
+            mingw-w64-ucrt-x86_64-aubio
+            mingw-w64-ucrt-x86_64-fftw
+            mingw-w64-ucrt-x86_64-lilv
+            mingw-w64-ucrt-x86_64-lv2
+            mingw-w64-ucrt-x86_64-serd
+            mingw-w64-ucrt-x86_64-sord
+            mingw-w64-ucrt-x86_64-sratom
+            mingw-w64-ucrt-x86_64-libusb
+            mingw-w64-ucrt-x86_64-hidapi
+            mingw-w64-ucrt-x86_64-libwebsockets
+            mingw-w64-ucrt-x86_64-portaudio-asio
+            mingw-w64-ucrt-x86_64-drmingw
+            mingw-w64-ucrt-x86_64-soundtouch
+            mingw-w64-ucrt-x86_64-gettext-tools
+
+      - name: Install dep-pack
+        run: |
+          set -euo pipefail
+          tmp="$(cygpath -u "$RUNNER_TEMP")"
+          curl -fsSL -o "$tmp/dep-pack.tar.xz" "$DEPPACK_URL"
+          echo "$DEPPACK_SHA256  $tmp/dep-pack.tar.xz" | sha256sum -c -
+          tar -xJf "$tmp/dep-pack.tar.xz" -C "$tmp"
+          cygpath -w "$tmp/dep-pack_x86_64-pc-windows-gnu" >> "$GITHUB_PATH"
+        env:
+          DEPPACK_URL: https://gitcode.com/hammerklavier/dep-pack/releases/download/v0.1.0/dep-pack_x86_64-pc-windows-gnu.tar.xz
+          DEPPACK_SHA256: d97031616b766a36b574471793f3fe500b3f312b3652abe6bc95ed4e792db24d
+
+      - name: Work out the version, the tag and the release notes
+        id: params
+        run: |
+          set -euo pipefail
+          ref="$REF_INPUT"
+          sha="$(git rev-parse HEAD)"
+
+          # "git describe" must only see official tags, not the ones this
+          # workflow creates.
+          git tag -l '*-build.*' | xargs -r git tag --delete > /dev/null
+
+          is_tag=0
+          new_tag=''
+          if git show-ref --verify --quiet "refs/tags/$ref"; then
+            is_tag=1
+            if [ -n "$TAG_INPUT" ]; then
+              new_tag="$TAG_INPUT"
+            else
+              last="$(git ls-remote --tags origin "refs/tags/$ref-build.*" \
+                | grep -oE 'build\.[0-9]+' | cut -d. -f2 | sort -n | tail -n 1 || true)"
+              new_tag="$ref-build.$(( ${last:-0} + 1 ))"
+            fi
+            if git ls-remote --exit-code --tags origin "refs/tags/$new_tag" > /dev/null; then
+              echo "::error::tag $new_tag already exists"
+              exit 1
+            fi
+          fi
+
+          {
+            echo "非官方构建：Ardour $ref（commit $sha），Windows x64，MSYS2 UCRT64，GCC $(gcc -dumpfullversion)。"
+            echo "从源码构建，没有时长限制。"
+            echo
+            if [ "$is_tag" = 1 ]; then
+              previous="$(git tag -l '[0-9]*' | grep -E '^[0-9]+\.[0-9]+$' | sort -V \
+                | awk -v tag="$ref" '$0 == tag { exit } { print }' | tail -n 1)"
+              if [ -n "$previous" ]; then
+                echo "自上一个官方版本 $previous 以来的提交："
+                echo
+                git log --no-merges --pretty='- `%h` %s' "$previous..$ref"
+              else
+                echo "提交记录："
+                echo
+                git log --no-merges --pretty='- `%h` %s' -n 200 "$ref"
+              fi
+            else
+              echo "提交记录："
+              echo
+              git log --no-merges --pretty='- `%h` %s' -n 50 "$sha"
+            fi
+          } > "$(cygpath -u "$RUNNER_TEMP")/release-notes.md"
+
+          {
+            echo "is_tag=$is_tag"
+            echo "new_tag=$new_tag"
+            echo "sha=$sha"
+          } >> "$GITHUB_OUTPUT"
+        env:
+          REF_INPUT: ${{ inputs.ref }}
+          TAG_INPUT: ${{ inputs.tag_name }}
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          export ARDOUR_PREFIX="$(cygpath -m "$RUNNER_TEMP")/inst"
+          export ARDOUR_OUT_DIR="$(cygpath -m "$RUNNER_TEMP")/out"
+          bash ci/.github/msys2/build.sh
+          zip="$(bash ci/.github/msys2/package.sh | tail -n 1)"
+          echo "zip=$(cygpath -w "$zip")" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the zip as an artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Ardour Windows x64 (${{ inputs.ref }})
+          path: ${{ steps.build.outputs.zip }}
+          if-no-files-found: error
+
+      - name: Create the tag
+        if: steps.params.outputs.is_tag == '1'
+        run: |
+          set -euo pipefail
+          git tag "$NEW_TAG" "$SHA"
+          git push origin "refs/tags/$NEW_TAG"
+        env:
+          NEW_TAG: ${{ steps.params.outputs.new_tag }}
+          SHA: ${{ steps.params.outputs.sha }}
+
+      - name: Publish the release
+        if: steps.params.outputs.is_tag == '1'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.params.outputs.new_tag }}
+          name: Ardour ${{ inputs.ref }} (unofficial Windows build)
+          body_path: ${{ runner.temp }}/release-notes.md
+          files: ${{ steps.build.outputs.zip }}
+          fail_on_unmatched_files: true
+
+defaults:
+  run:
+    shell: msys2 {0}

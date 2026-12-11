@@ -1,0 +1,46 @@
+diff --git a/libs/backends/portaudio/portaudio_io.cc b/libs/backends/portaudio/portaudio_io.cc
+index d2d6ac4c58..3a44fa06a5 100644
+--- a/libs/backends/portaudio/portaudio_io.cc
++++ b/libs/backends/portaudio/portaudio_io.cc
+@@ -317,13 +317,31 @@ PortAudioIO::available_buffer_sizes(int device_id, std::vector<uint32_t>& buffer
+ 	return 0;
+ }
+ 
++static std::string device_name_to_utf8 (const std::string& name)
++{
++	/* PortAudio device names are UTF-8 encoded (on Windows).  Do not
++	 * convert them from the locale charset: GLib may consider the locale
++	 * to be the ANSI code page (e.g. GBK), in which case the conversion
++	 * throws Glib::ConvertError for any non-ASCII device name.
++	 */
++	if (g_utf8_validate (name.c_str(), -1, NULL)) {
++		return name;
++	}
++	try {
++		return Glib::locale_to_utf8 (name);
++	}
++	catch (Glib::Exception&) {
++		return name;
++	}
++}
++
+ void
+ PortAudioIO::input_device_list(std::map<int, std::string> &devices) const
+ {
+ 	for (std::map<int, paDevice*>::const_iterator i = _input_devices.begin ();
+ 	     i != _input_devices.end ();
+ 	     ++i) {
+-		devices.insert (std::pair<int, std::string>(i->first, Glib::locale_to_utf8(i->second->name)));
++		devices.insert (std::pair<int, std::string>(i->first, device_name_to_utf8 (i->second->name)));
+ 	}
+ }
+ 
+@@ -333,7 +351,7 @@ PortAudioIO::output_device_list(std::map<int, std::string> &devices) const
+ 	for (std::map<int, paDevice*>::const_iterator i = _output_devices.begin ();
+ 	     i != _output_devices.end ();
+ 	     ++i) {
+-		devices.insert (std::pair<int, std::string>(i->first, Glib::locale_to_utf8(i->second->name)));
++		devices.insert (std::pair<int, std::string>(i->first, device_name_to_utf8 (i->second->name)));
+ 	}
+ }
+ 
