@@ -9,12 +9,16 @@
 #                    (default: Ardour-<version>-w64-ucrt64-unofficial)
 #   DEPPACK          dep-pack executable (default: dep-pack from PATH)
 #   PYTHON           native Python used to create the zip (default: /ucrt64/bin/python)
+#   ARDOUR_EXTRAS_DIR  optional: directory filled by fetch-extras.sh. When set,
+#                    the video tools, the bundled media and the Harrison LV2
+#                    plugins are added to the package.
 #
 # Layout (same as the official Windows package):
 #   bin/                 Ardour exe, its DLLs and helper programs
 #   lib/ardour9/         backends, panners, control surfaces, LV2 plugins
 #   lib/gtk-2.0/engines/ the clearlooks theme engine
 #   share/               ardour9 resources and translations
+#   video/               harvid and xjadeo (with ARDOUR_EXTRAS_DIR)
 set -euo pipefail
 
 : "${ARDOUR_PREFIX:?set ARDOUR_PREFIX to the install prefix, e.g. C:/out/inst}"
@@ -24,7 +28,8 @@ set -euo pipefail
 
 for lib in "$ARDOUR_PREFIX"/lib/ardour[0-9]*; do ARDOUR_LIB=$(basename "$lib"); done
 
-exe=$(ls "$ARDOUR_PREFIX"/lib/"$ARDOUR_LIB"/ardour-[0-9]*.exe | head -n1)
+# Take the newest one: "waf install" does not remove the exe of an earlier build.
+exe=$(ls "$ARDOUR_PREFIX"/lib/"$ARDOUR_LIB"/ardour-[0-9]*.exe | sort -V | tail -n 1)
 version=$(basename "$exe" .exe)
 version=${version#ardour-}
 : "${ARDOUR_NAME:=Ardour-$version-w64-ucrt64-unofficial}"
@@ -63,6 +68,39 @@ done < <(find "$pkg" -type f \( -name "*.exe" -o -name "*.dll" \) -print0)
 # The crash reporter loads these two at run time. dep-pack cannot see that,
 # and without them the crash reporter stays disabled.
 cp "$MINGW_PREFIX"/bin/exchndl.dll "$MINGW_PREFIX"/bin/mgwhelp.dll "$pkg/bin/"
+
+# The JACK backend loads libjack64.dll at run time. Without it the JACK
+# backend is not available. dep-pack copies the DLLs libjack64.dll needs.
+if [ -e "$pkg/lib/$ARDOUR_LIB/backends/jack_audiobackend.dll" ]; then
+	"$DEPPACK" -i "$system_dir" -s "$MINGW_PREFIX/bin/libjack64.dll" -d "$pkg/bin" > /dev/null
+fi
+
+# Extra programs and content that the official Windows package bundles too.
+# fetch-extras.sh downloads them beforehand.
+if [ -n "${ARDOUR_EXTRAS_DIR:-}" ]; then
+	extras="$ARDOUR_EXTRAS_DIR"
+
+	mkdir -p "$pkg/video/harvid" "$pkg/video/xjadeo"
+	tar --force-local -xJf "$extras"/harvid_*.tar.xz --strip-components=1 -C "$pkg/video/harvid"
+	tar --force-local -xJf "$extras"/xjadeo_*.tar.xz --strip-components=1 -C "$pkg/video/xjadeo"
+	# Ardour looks for the transcoder under these names on PATH.
+	ln "$pkg/video/harvid/ffmpeg.exe" "$pkg/video/harvid/ffmpeg_harvid.exe" 2> /dev/null \
+		|| cp "$pkg/video/harvid/ffmpeg.exe" "$pkg/video/harvid/ffmpeg_harvid.exe"
+	ln "$pkg/video/harvid/ffprobe.exe" "$pkg/video/harvid/ffprobe_harvid.exe" 2> /dev/null \
+		|| cp "$pkg/video/harvid/ffprobe.exe" "$pkg/video/harvid/ffprobe_harvid.exe"
+
+	# Ardour finds the video tools through the registry, which a zip cannot
+	# write. This launcher hands them over through the environment instead.
+	printf '@echo off\r\nrem Start Ardour with the bundled video tools (harvid, xjadeo).\r\nsetlocal\r\nset "PATH=%%~dp0video\\harvid;%%PATH%%"\r\nset "XJREMOTE=%%~dp0video\\xjadeo\\xjadeo.exe"\r\nstart "" "%%~dp0bin\\%s" %%*\r\n' \
+		"$(basename "$exe")" > "$pkg/start-with-video.bat"
+
+	rm -f "$pkg/share/$ARDOUR_LIB"/media/*
+	unzip -q -o -d "$pkg/share/$ARDOUR_LIB/media" "$extras/ArdourBundledMedia.zip"
+
+	unzip -q -o -d "$pkg/lib/$ARDOUR_LIB/LV2" "$extras/harrison_lv2s-n.w64.zip"
+
+	cp "$extras/versions.txt" "$pkg/bundled-extras.txt"
+fi
 
 "$PYTHON" - "$pkg" "$ARDOUR_OUT_DIR/$ARDOUR_NAME.zip" <<'EOF'
 import os, sys, zipfile

@@ -1,0 +1,25 @@
+diff --git a/gtk2_ardour/engine_dialog.cc b/gtk2_ardour/engine_dialog.cc
+index ec545a5351..05be58b570 100644
+--- a/gtk2_ardour/engine_dialog.cc
++++ b/gtk2_ardour/engine_dialog.cc
+@@ -2043,7 +2043,19 @@ EngineControl::set_default_state ()
+ 	for (vector<const ARDOUR::AudioBackendInfo*>::const_iterator b = backends.begin (); b != backends.end (); ++b) {
+ 		backend_names.push_back ((*b)->name);
+ 	}
+-	backend_combo.set_active_text (backend_names.front ());
++
++	/* The backends are sorted by name, so "JACK" comes first. On a system
++	 * without a JACK server that choice cannot work: default to the backend
++	 * that is marked as the default one, if there is one.
++	 */
++	vector<string>::const_iterator default_backend = backend_names.begin ();
++	for (vector<string>::const_iterator b = backend_names.begin (); b != backend_names.end (); ++b) {
++		if (b->find ("(default)") != string::npos) {
++			default_backend = b;
++			break;
++		}
++	}
++	backend_combo.set_active_text (*default_backend);
+ 
+ 	// We could set default backends per platform etc here
+ 

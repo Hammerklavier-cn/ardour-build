@@ -44,9 +44,8 @@ for patch in "$(cd "$(dirname "$0")" && pwd)"/patches/*.patch; do
 done
 
 # --check-c-compiler/--check-cxx-compiler: waf picks MSVC when cl.exe is on PATH.
-# --with-backends: no JACK backend. The JACK backend needs libjack64.dll (loaded
-# at run time) and would otherwise be the default choice in the engine dialog,
-# failing for anyone without a JACK server. See docs/windows-msys2-build.md.
+# JACK is included for users who run a JACK server. The engine dialog
+# defaults to PortAudio either way (see patches/0003).
 "$PYTHON" ./waf configure \
 	--check-c-compiler=gcc --check-cxx-compiler=g++ \
 	--dist-target=mingw \
@@ -55,7 +54,7 @@ done
 	--ptformat \
 	--no-phone-home \
 	--configdir=share \
-	--with-backends=dummy,portaudio \
+	--with-backends=dummy,jack,portaudio \
 	--prefix="$ARDOUR_PREFIX"
 
 "$PYTHON" ./waf -j"$ARDOUR_JOBS"
