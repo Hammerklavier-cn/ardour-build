@@ -102,7 +102,8 @@ jobs:
           curl -fsSL -o "$tmp/dep-pack.tar.xz" "$DEPPACK_URL"
           echo "$DEPPACK_SHA256  $tmp/dep-pack.tar.xz" | sha256sum -c -
           tar -xJf "$tmp/dep-pack.tar.xz" -C "$tmp"
-          cygpath -w "$tmp/dep-pack_x86_64-pc-windows-gnu" >> "$GITHUB_PATH"
+          # Not GITHUB_PATH: the MSYS2 shell does not inherit the Windows PATH.
+          echo "DEPPACK=$(cygpath -m "$tmp/dep-pack_x86_64-pc-windows-gnu/dep-pack.exe")" >> "$GITHUB_ENV"
         env:
           DEPPACK_URL: https://gitcode.com/hammerklavier/dep-pack/releases/download/v0.1.0/dep-pack_x86_64-pc-windows-gnu.tar.xz
           DEPPACK_SHA256: d97031616b766a36b574471793f3fe500b3f312b3652abe6bc95ed4e792db24d
